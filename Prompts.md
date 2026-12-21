@@ -105,3 +105,48 @@ Before advancing to `GET /api/analytics` (Phase 3), verify:
 - [ ] `GET /api/inventory?page=1&limit=50` returns 50 items with `totalRecords: 50000`.
 - [ ] Category canonicalization preserves index (`?category=electronics` uses IXSCAN).
 - [ ] Search handles ReDoS-safe (`?search=Wireless Headphones`, `?search=zzznomatch999`).
+
+---
+
+## Phase 3 — Analytics Aggregation Pipeline
+
+### 1. Shared `categoryLookup` Utility
+- Extracted `CATEGORIES` and `categoryLookup` into `src/utils/categoryUtils.js`.
+- Reused by both `inventoryController.js` and `analyticsController.js` — single source of truth, DRY.
+
+### 2. Single `$facet` Aggregation Pipeline
+- One pipeline, four pipeline stages: `$match` → `$facet` → `$addFields` (grand total) → `$project` (percentage).
+- **Performance**: `$facet` enables parallel computation of all three result sets within a single round-trip to MongoDB. The `$match` stage leverages existing indexes and runs once per request.
+- **`allowDiskUse: true`**: Added for safety on larger datasets (>100MB in-memory sort). Not needed for 50k docs but harmless overhead.
+
+### 3. KPI Calculations via `$group`
+- **Summary**: Computed entirely in MongoDB using `$group: { _id: null }` with `$sum` accumulators.
+- `totalInventoryValue` = Σ (price × stockQuantity), rounded to 2 decimals.
+- `totalInventoryCost` = Σ (cost × stockQuantity), rounded to 2 decimals.
+- `outOfStockItems` and `lowStockItems` use `$cond` + `$sum` for conditional counting.
+- **Normalization**: `$addFields` with `$ifNull` handles empty results, ensuring `0` instead of undefined.
+
+### 4. Restock Priority List
+- `$sort: { stockQuantity: 1, reorderLevel: -1, sku: 1 }` ensures:
+  1. Lowest stock first.
+  2. Items with same low stock sorted by higher reorderLevel (urgency).
+  3. Stable tie-breaker on `sku`.
+- `$limit: 10` caps result set.
+- Uses `{ stockQuantity: 1 }` index when no category filter conflicts.
+
+### 5. Category Valuation & Percentage Share
+- `$group` by `category` computes: `totalValue`, `skuCount`, `totalUnits`, `outOfStockCount`.
+- **Percentage Calculation**:
+  - Two-stage `$addFields` approach: first add placeholder `percentageShare: 0`, then compute `grandTotalValue` via `$map`/`$sum`, finally recalculate `percentageShare` using `$divide`.
+  - **Why not `$facet` nested or `$project` with array traversal?** The `$map` + `$divide` path is the cleanest way to compute cross-document relative percentages without a second pipeline pass.
+  - **Divide-by-zero guard**: `$cond: [{ $eq: ['$grandTotalValue', 0] }, 0, { $divide: [...] }]` ensures safe percentages.
+
+### 6. Empty Dataset Handling
+- If the `$match` filter yields no documents, the pipeline returns an empty array from the `$facet` stage. The controller catches this (`!result`) and returns zeroed defaults.
+
+### 7. Pre-Phase-4 Checklist
+Before advancing to `POST`/`PUT`/`DELETE` routes with Zod/Joi validation (Phase 4):
+- [ ] `src/utils/categoryUtils.js` syntax check passes.
+- [ ] `GET /api/analytics` returns valid KPIs from seeded 50k SKUs.
+- [ ] `GET /api/analytics?category=electronics` filters correctly.
+- [ ] `GET /api/analytics` returns empty-zeroed response for unknown category.

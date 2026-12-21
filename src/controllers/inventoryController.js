@@ -1,26 +1,5 @@
 import { Product } from '../models/Product.js';
-
-/**
- * Canonical category list — must stay in sync with seed.js CATEGORIES.
- * Used for case-insensitive category filtering while preserving IXSCAN on { category: 1, price: -1 }.
- */
-const CATEGORIES = Object.freeze([
-  'Electronics',
-  'Audio & Accessories',
-  'Computers & Laptops',
-  'Apparel',
-  'Home & Kitchen',
-  'Office Supplies',
-  'Industrial',
-  'Health & Personal Care',
-]);
-
-/**
- * Build a case-insensitive lookup map: lowercase → canonical case.
- */
-const categoryLookup = new Map(
-  CATEGORIES.map((cat) => [cat.toLowerCase(), cat])
-);
+import { getCanonicalCategory } from '../utils/categoryUtils.js';
 
 /**
  * Sort field allowlist with corresponding Mongoose sort spec defaults.
@@ -104,8 +83,7 @@ export async function getInventory(req, res, next) {
 
     // Category: case-insensitive canonicalization to preserve IXSCAN
     if (req.query.category) {
-      const lowerInput = req.query.category.toLowerCase();
-      const canonical = categoryLookup.get(lowerInput);
+      const canonical = getCanonicalCategory(req.query.category);
       if (canonical) {
         filter.category = canonical;
       }

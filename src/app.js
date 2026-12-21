@@ -2,6 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import mongoose from 'mongoose';
 import inventoryRoutes from './routes/inventoryRoutes.js';
+import analyticsRoutes from './routes/analyticsRoutes.js';
 
 /**
  * Build and configure the Express app.
@@ -37,6 +38,9 @@ function createApp() {
 
   // API routes — mount at /api/inventory
   app.use('/api/inventory', inventoryRoutes);
+
+  // Analytics route — mount at /api/analytics
+  app.use('/api/analytics', analyticsRoutes);
 
   // 404 handler — unknown routes
   app.use((req, res) => {
