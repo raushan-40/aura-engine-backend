@@ -36,6 +36,15 @@ function createApp() {
     });
   });
 
+  // API info endpoint
+  app.get('/', (req, res) => {
+    res.json({
+      service: 'Aura Engine API',
+      status: 'running',
+      endpoints: ['/health', '/api/inventory', '/api/analytics'],
+    });
+  });
+
   // API routes — mount at /api/inventory
   app.use('/api/inventory', inventoryRoutes);
 
@@ -56,6 +65,49 @@ function createApp() {
   // Returns JSON with error message, hiding stack traces in production
   app.use((err, req, res, next) => {
     console.error('⚠️ Error:', err);
+
+    // Handle Mongoose errors
+    if (err.name === 'ValidationError') {
+      return res.status(400).json({
+        error: {
+          message: 'Validation failed',
+          details: Object.values(err.errors).map((e) => ({
+            field: e.path,
+            message: e.message,
+          })),
+          status: 400,
+        },
+      });
+    }
+
+    if (err.name === 'CastError') {
+      return res.status(400).json({
+        error: {
+          message: 'Invalid product ID format.',
+          status: 400,
+        },
+      });
+    }
+
+    // Handle malformed JSON body (SyntaxError from express.json)
+    if (err.status === 400 && err.type === 'entity.parsing') {
+      return res.status(400).json({
+        error: {
+          message: 'Invalid JSON in request body',
+          status: 400,
+        },
+      });
+    }
+
+    // Handle other 4xx errors
+    if (err.status >= 400 && err.status < 500) {
+      return res.status(err.status).json({
+        error: {
+          message: err.message || 'Client error',
+          status: err.status,
+        },
+      });
+    }
 
     res.status(err.status || 500).json({
       error: {

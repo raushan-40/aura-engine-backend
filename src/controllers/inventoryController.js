@@ -2,6 +2,149 @@ import { Product } from '../models/Product.js';
 import { getCanonicalCategory } from '../utils/categoryUtils.js';
 
 /**
+ * GET /api/inventory/:id
+ * Retrieve a single product by ID.
+ */
+export async function getProductById(req, res, next) {
+  try {
+    const product = await Product.findById(req.params.id).lean().exec();
+    if (!product) {
+      return res.status(404).json({
+        error: {
+          message: 'Product not found',
+          status: 404,
+        },
+      });
+    }
+    res.status(200).json({ data: product });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * POST /api/inventory
+ * Create a new product.
+ */
+export async function createProduct(req, res, next) {
+  try {
+    const productData = {
+      ...req.validatedBody,
+      lastUpdated: new Date(),
+    };
+
+    const product = new Product(productData);
+    await product.save();
+
+    res.status(201).json({
+      message: 'Product created successfully',
+      data: product.toObject(),
+    });
+  } catch (error) {
+    // Handle duplicate SKU (MongoDB duplicate key error)
+    if (error.code === 11000) {
+      return res.status(409).json({
+        error: {
+          message: 'A product with this SKU already exists.',
+          status: 409,
+        },
+      });
+    }
+    next(error);
+  }
+}
+
+/**
+ * PUT /api/inventory/:id
+ * Update an existing product.
+ * Supports partial updates with merge-and-validate pattern.
+ */
+export async function updateProduct(req, res, next) {
+  try {
+    const existing = await Product.findById(req.params.id).exec();
+    if (!existing) {
+      return res.status(404).json({
+        error: {
+          message: 'Product not found',
+          status: 404,
+        },
+      });
+    }
+
+    const updates = req.validatedBody;
+
+    // Compute effective values for price/cost comparison
+    const effectivePrice = updates.price !== undefined ? updates.price : existing.price;
+    const effectiveCost = updates.cost !== undefined ? updates.cost : existing.cost;
+
+    // Partial-update rule: check price >= cost for effective values
+    if (effectivePrice < effectiveCost) {
+      return res.status(400).json({
+        error: {
+          message: 'Validation failed',
+          details: [{ field: 'price', message: 'Selling price cannot be lower than cost.' }],
+        },
+      });
+    }
+
+    // Apply updates
+    if (updates.sku !== undefined) existing.sku = updates.sku;
+    if (updates.productName !== undefined) existing.productName = updates.productName;
+    if (updates.category !== undefined) existing.category = updates.category;
+    if (updates.price !== undefined) existing.price = updates.price;
+    if (updates.cost !== undefined) existing.cost = updates.cost;
+    if (updates.stockQuantity !== undefined) existing.stockQuantity = updates.stockQuantity;
+    if (updates.reorderLevel !== undefined) existing.reorderLevel = updates.reorderLevel;
+    existing.lastUpdated = new Date();
+
+    try {
+      await existing.save();
+    } catch (saveError) {
+      if (saveError.code === 11000) {
+        return res.status(409).json({
+          error: {
+            message: 'A product with this SKU already exists.',
+            status: 409,
+          },
+        });
+      }
+      throw saveError;
+    }
+
+    res.status(200).json({
+      message: 'Product updated successfully',
+      data: existing.toObject(),
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * DELETE /api/inventory/:id
+ * Delete a product by ID.
+ */
+export async function deleteProduct(req, res, next) {
+  try {
+    const product = await Product.findByIdAndDelete(req.params.id).lean().exec();
+    if (!product) {
+      return res.status(404).json({
+        error: {
+          message: 'Product not found',
+          status: 404,
+        },
+      });
+    }
+    res.status(200).json({
+      message: 'Product deleted successfully',
+      data: product,
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
  * Sort field allowlist with corresponding Mongoose sort spec defaults.
  * Includes deterministic tie-breaker {_id: 1} to prevent pagination gaps/repeats.
  */
